@@ -1,0 +1,159 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>DJ Deck</title>
+<style>
+:root{--bg:#0e1116;--p:#1a1f29;--p2:#2a3242;--tx:#e8edf5;--mut:#8a94a6;--c:#21d4fd}
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--tx);font:13px system-ui,sans-serif}
+#app{display:grid;grid-template-columns:1fr 220px 1fr;gap:8px;padding:8px}
+@media(max-width:900px){#app{grid-template-columns:1fr}}
+.deck{background:var(--p);border-radius:12px;padding:8px;--c:#21d4fd}.deck.B{--c:#ff6a3d}
+.top{display:flex;justify-content:space-between;gap:8px;font-weight:600}
+.top span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.mut{color:var(--mut);font-weight:400}
+canvas{width:100%;height:64px;background:#10141b;border-radius:8px;display:block;margin:6px 0}
+.main{display:flex;gap:8px;align-items:stretch}
+.plat{width:150px;height:150px;border-radius:50%;flex:none;touch-action:none;position:relative;
+ background:conic-gradient(var(--c),#0b3a5c,var(--c),#0b3a5c,var(--c));box-shadow:0 0 0 6px #11151c}
+.plat:after{content:"";position:absolute;inset:38%;border-radius:50%;background:#111;border:3px solid var(--p2)}
+.plat i{position:absolute;left:50%;top:4px;width:4px;height:22px;margin-left:-2px;background:#fff;border-radius:2px}
+.col{display:flex;flex-direction:column;gap:6px;flex:1}
+button{background:var(--p2);color:var(--tx);border:0;border-radius:8px;padding:10px 4px;font-weight:600;font-size:13px}
+button.on{background:var(--c);color:#000}.row{display:flex;gap:6px}.row>*{flex:1}
+input[type=range]{accent-color:var(--c);width:100%}
+.v{writing-mode:vertical-lr;direction:rtl;width:28px!important;height:110px}
+.pad{touch-action:none;flex:1;min-height:64px;border-radius:8px;border:1px solid var(--p2);background:#10141b;position:relative}
+.pad b{position:absolute;color:var(--mut);font-size:10px;left:6px;top:4px}
+.tempo{display:flex;flex-direction:column;align-items:center;font-size:11px}
+#mix{background:var(--p);border-radius:12px;padding:8px;display:flex;flex-direction:column;gap:8px}
+.strips{display:flex;justify-content:space-around}.strip{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;color:var(--mut)}
+.eq{display:flex;gap:2px}
+#lib{grid-column:1/-1;background:var(--p);border-radius:12px;padding:8px}
+#list{max-height:170px;overflow:auto;margin-top:6px}
+.song{display:flex;gap:6px;align-items:center;padding:4px 0;border-bottom:1px solid var(--p2)}
+.song span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.song button{padding:6px 14px}
+</style></head><body>
+<div id="app">
+ <div class="deck A" id="deckA"></div>
+ <div id="mix">
+  <div class="strips">
+   <div class="strip">A<div class="eq"><input class="v" type="range" min="-24" max="12" value="0" data-eq="A:high"><input class="v" type="range" min="-24" max="12" value="0" data-eq="A:mid"><input class="v" type="range" min="-24" max="12" value="0" data-eq="A:low"></div>HI MID LO
+    <input class="v" type="range" min="0" max="100" value="80" data-vol="A" style="height:90px"></div>
+   <div class="strip">B<div class="eq"><input class="v" type="range" min="-24" max="12" value="0" data-eq="B:high"><input class="v" type="range" min="-24" max="12" value="0" data-eq="B:mid"><input class="v" type="range" min="-24" max="12" value="0" data-eq="B:low"></div>HI MID LO
+    <input class="v" type="range" min="0" max="100" value="80" data-vol="B" style="height:90px"></div>
+  </div>
+  <div class="mut">CROSSFADER</div><input type="range" id="cf" min="0" max="100" value="50">
+  <div class="mut">MASTER</div><input type="range" id="mv" min="0" max="100" value="80">
+ </div>
+ <div class="deck B" id="deckB"></div>
+ <div id="lib"><div class="row"><b style="flex:3;padding-top:8px">Library</b>
+  <button onclick="up.click()">Import MP3</button><button onclick="loadList()">Refresh</button></div>
+  <input type="file" id="up" accept="audio/*" multiple hidden><div id="list"></div></div>
+</div>
+<script>
+const AC=new (window.AudioContext||window.webkitAudioContext)(), master=AC.createGain(), decks={};
+master.gain.value=.8; master.connect(AC.destination);
+const tpl=L=>`<div class="top"><span data-k=title class=mut>Load a track…</span><span data-k=bpm>— BPM</span><span data-k=time>0:00</span></div>
+<canvas data-k=wave></canvas>
+<div class=main><div class=plat data-k=plat><i></i></div>
+ <div class=col><button data-k=cue>CUE</button><button data-k=play>▶ PLAY</button><button data-k=sync>SYNC</button></div>
+ <div class=tempo>TEMPO<input class=v type=range min=-30 max=30 step=.1 value=0 data-k=tempo><span data-k=pct>0.0%</span></div></div>
+<div class=row style="margin-top:6px">${[0,1,2,3].map(i=>`<button data-k=hc${i}>CUE ${i+1}</button>`).join('')}</div>
+<div class=row style="margin-top:6px">${[1,2,4,8].map(n=>`<button data-k=lp${n}>LOOP ${n}</button>`).join('')}</div>
+<div class=row style="margin-top:6px"><div class=pad data-k=pad><b>FX · X echo / Y filter</b></div></div>`;
+const fmt=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+
+function detectBpm(buf){
+  const d=buf.getChannelData(0),hop=Math.floor(buf.sampleRate/200),N=Math.floor(d.length/hop),n=Math.min(N,12000),s0=Math.max(0,Math.floor(N/2-n/2));
+  const env=new Float32Array(n);
+  for(let i=0;i<n;i++){let a=0;for(let j=0;j<hop;j+=4)a+=Math.abs(d[(s0+i)*hop+j]||0);env[i]=a;}
+  const on=new Float32Array(n);for(let i=1;i<n;i++)on[i]=Math.max(0,env[i]-env[i-1]);
+  let best=0,bl=0;const sc={};
+  for(let L=67;L<=171;L++){let s=0;for(let i=0;i+L<n;i++)s+=on[i]*on[i+L];sc[L]=s;if(s>best){best=s;bl=L;}}
+  const a=sc[bl-1]||0,b=sc[bl],c=sc[bl+1]||0,off=(a-c)/(2*(a-2*b+c)||1);
+  let bpm=12000/(bl+(isFinite(off)?off:0));while(bpm<80)bpm*=2;while(bpm>170)bpm/=2;return bpm;
+}
+
+class Deck{
+ constructor(L){
+  this.L=L;this.r=document.getElementById('deck'+L);this.r.innerHTML=tpl(L);this.q=k=>this.r.querySelector(`[data-k=${k}]`);
+  this.col=L=='A'?'#21d4fd':'#ff6a3d';this.buf=null;this.src=null;this.playing=false;this.off=0;this.t0=0;this.rate=1;this.bpm=0;this.loop=null;this.cuePt=0;this.cues=[null,null,null,null];this.pk=null;
+  const f=(t,fr,g=0)=>{const x=AC.createBiquadFilter();x.type=t;x.frequency.value=fr;x.gain.value=g;return x};
+  this.low=f('lowshelf',250);this.mid=f('peaking',1000);this.mid.Q.value=1;this.high=f('highshelf',3500);this.lp=f('lowpass',20000);
+  this.chan=AC.createGain();this.chan.gain.value=.8;this.xf=AC.createGain();
+  this.dly=AC.createDelay(2);this.fb=AC.createGain();this.fb.gain.value=.45;this.wet=AC.createGain();this.wet.gain.value=0;
+  this.low.connect(this.mid);this.mid.connect(this.high);this.high.connect(this.lp);this.lp.connect(this.chan);
+  this.lp.connect(this.dly);this.dly.connect(this.fb);this.fb.connect(this.dly);this.dly.connect(this.wet);this.wet.connect(this.chan);
+  this.chan.connect(this.xf);this.xf.connect(master);
+  const q=this.q;
+  q('play').onclick=()=>this.toggle();q('cue').onclick=()=>this.cue();q('sync').onclick=()=>this.sync();
+  q('tempo').oninput=e=>this.setRate(1+e.target.value/100);
+  this.cues.forEach((_,i)=>{const b=q('hc'+i);b.onclick=()=>{if(!this.buf)return;if(this.cues[i]==null)this.cues[i]=this.pos();else this.seek(this.cues[i]);b.classList.toggle('on',this.cues[i]!=null)};
+    b.ondblclick=()=>{this.cues[i]=null;b.classList.remove('on')}});
+  [1,2,4,8].forEach(n=>q('lp'+n).onclick=()=>this.setLoop(n));
+  this.initPlatter();this.initPad();
+ }
+ pos(){if(!this.buf)return 0;if(!this.playing)return this.off;let p=this.off+(AC.currentTime-this.t0)*this.rate;
+  if(this.loop&&p>=this.loop[1]){const l=this.loop[1]-this.loop[0];p=this.loop[0]+(p-this.loop[0])%l}return Math.min(p,this.buf.duration)}
+ _stop(){if(this.src){const s=this.src;this.src=null;s.onended=null;try{s.stop()}catch(e){}}}
+ _start(at){this._stop();const s=AC.createBufferSource();s.buffer=this.buf;s.playbackRate.value=this.rate;
+  if(this.loop){s.loop=true;s.loopStart=this.loop[0];s.loopEnd=this.loop[1]}
+  s.connect(this.low);s.onended=()=>{if(this.src===s){this.playing=false;this.off=0;this.src=null}};
+  s.start(0,at);this.src=s;this.off=at;this.t0=AC.currentTime;this.playing=true}
+ toggle(){if(!this.buf)return;AC.resume();if(this.playing){this.off=this.pos();this._stop();this.playing=false}else this._start(this.off>=this.buf.duration-.1?0:this.off)}
+ seek(t){if(!this.buf)return;t=Math.max(0,Math.min(this.buf.duration-.05,t));this.playing?this._start(t):this.off=t}
+ cue(){if(!this.buf)return;if(this.playing){this._stop();this.playing=false;this.off=this.cuePt}else if(Math.abs(this.off-this.cuePt)>.05)this.cuePt=this.off;else{AC.resume();this._start(this.cuePt)}}
+ setRate(r){if(this.playing){this.off=this.pos();this.t0=AC.currentTime}this.rate=r;if(this.src)this.src.playbackRate.value=r;
+  this.q('tempo').value=(r-1)*100;this.q('pct').textContent=((r-1)*100).toFixed(1)+'%'}
+ sync(){const o=decks[this.L=='A'?'B':'A'];if(!o.bpm||!this.bpm)return;this.setRate(Math.max(.7,Math.min(1.3,o.bpm*o.rate/this.bpm)))}
+ setLoop(n){if(!this.buf)return;const same=this.loop&&this.loop.n==n;const p=this.pos();
+  [1,2,4,8].forEach(x=>this.q('lp'+x).classList.remove('on'));
+  if(same){this.loop=null}else{const len=n*60/(this.bpm||120);this.loop=[p,Math.min(p+len,this.buf.duration-.01)];this.loop.n=n;this.q('lp'+n).classList.add('on')}
+  if(this.playing)this._start(p);else this.off=p}
+ async load(url,name){
+  this.q('title').textContent='Loading…';AC.resume();
+  const ab=await (await fetch(url)).arrayBuffer();this.buf=await AC.decodeAudioData(ab);
+  this._stop();this.playing=false;this.off=0;this.cuePt=0;this.loop=null;this.cues=[null,null,null,null];
+  r=this.r;r.querySelectorAll('.on').forEach(b=>b.classList.remove('on'));
+  const PPS=50,n=Math.ceil(this.buf.duration*PPS),d=this.buf.getChannelData(0),step=Math.floor(this.buf.sampleRate/PPS);this.pk=new Float32Array(n);
+  for(let i=0;i<n;i++){let m=0;for(let j=0;j<step;j+=8)m=Math.max(m,Math.abs(d[i*step+j]||0));this.pk[i]=m}
+  this.bpm=detectBpm(this.buf);this.q('title').textContent=name.replace(/\.[^.]+$/,'');this.q('title').classList.remove('mut');this.setRate(1)}
+ initPlatter(){const p=this.q('plat');let last=0,was=false,drag=false;
+  const ang=e=>{const b=p.getBoundingClientRect();return Math.atan2(e.clientY-b.top-b.height/2,e.clientX-b.left-b.width/2)*180/Math.PI};
+  p.onpointerdown=e=>{if(!this.buf)return;AC.resume();p.setPointerCapture(e.pointerId);drag=true;last=ang(e);was=this.playing;if(was){this.off=this.pos();this._stop();this.playing=false}};
+  p.onpointermove=e=>{if(!drag)return;const a=ang(e);let d=a-last;if(d>180)d-=360;if(d<-180)d+=360;last=a;
+   this.off=Math.max(0,Math.min(this.buf.duration-.2,this.off+d/200));
+   const s=AC.createBufferSource();s.buffer=this.buf;s.connect(this.low);s.start(0,this.off,.09)};
+  p.onpointerup=p.onpointercancel=()=>{if(!drag)return;drag=false;if(was)this._start(this.off)}}
+ initPad(){const p=this.q('pad');const go=e=>{const b=p.getBoundingClientRect(),x=Math.max(0,Math.min(1,(e.clientX-b.left)/b.width)),y=1-Math.max(0,Math.min(1,(e.clientY-b.top)/b.height));
+   this.dly.delayTime.value=60/((this.bpm||120)*this.rate)*.75;this.wet.gain.setTargetAtTime(x*.9,AC.currentTime,.02);this.lp.frequency.setTargetAtTime(20000*Math.pow(.015,1-y),AC.currentTime,.02)};
+  let on=false;p.onpointerdown=e=>{on=true;p.setPointerCapture(e.pointerId);go(e)};p.onpointermove=e=>on&&go(e);
+  p.onpointerup=p.onpointercancel=()=>{on=false;this.wet.gain.setTargetAtTime(0,AC.currentTime,.05);this.lp.frequency.setTargetAtTime(20000,AC.currentTime,.05)}}
+ draw(){
+  const q=this.q,p=this.pos();q('time').textContent=fmt(p);q('bpm').textContent=this.bpm?(this.bpm*this.rate).toFixed(1)+' BPM':'— BPM';
+  q('play').textContent=this.playing?'❚❚ PAUSE':'▶ PLAY';q('play').classList.toggle('on',this.playing);
+  q('plat').style.transform=`rotate(${p*200%360}deg)`;
+  const c=q('wave'),dpr=devicePixelRatio||1;if(c.width!=c.clientWidth*dpr){c.width=c.clientWidth*dpr;c.height=c.clientHeight*dpr}
+  const g=c.getContext('2d'),w=c.width,h=c.height;g.clearRect(0,0,w,h);if(!this.pk)return;
+  const span=10,bw=3*dpr,cols=Math.floor(w/bw);
+  for(let i=0;i<cols;i++){const t=p+(i/cols-.5)*span,k=Math.floor(t*50);if(k<0||k>=this.pk.length)continue;const v=this.pk[k]*h*.48+1;
+   g.fillStyle=t<p?'#5c6b80':this.col;g.fillRect(i*bw,h/2-v,bw-1,v*2)}
+  const X=t=>(((t-p)/span)+.5)*w;
+  if(this.loop){g.fillStyle='#ffffff30';g.fillRect(X(this.loop[0]),0,X(this.loop[1])-X(this.loop[0]),h)}
+  this.cues.forEach(t=>{if(t!=null){g.fillStyle='#fff';g.fillRect(X(t),0,2*dpr,h)}});
+  g.fillStyle='#fff';g.fillRect(w/2-dpr,0,2*dpr,h)}
+}
+decks.A=new Deck('A');decks.B=new Deck('B');
+(function loop(){decks.A.draw();decks.B.draw();requestAnimationFrame(loop)})();
+document.querySelectorAll('[data-eq]').forEach(e=>e.oninput=()=>{const[d,b]=e.dataset.eq.split(':');decks[d][b].gain.value=+e.value});
+document.querySelectorAll('[data-vol]').forEach(e=>e.oninput=()=>decks[e.dataset.vol].chan.gain.value=e.value/100);
+const xf=()=>{const x=cf.value/100;decks.A.xf.gain.value=Math.cos(x*Math.PI/2);decks.B.xf.gain.value=Math.sin(x*Math.PI/2)};
+cf.oninput=xf;xf();mv.oninput=()=>master.gain.value=mv.value/100;
+async function loadList(){const l=await (await fetch('/api/songs')).json();
+  list.innerHTML=l.length?'':'<div class=mut style="padding:8px">No songs yet — tap Import MP3.</div>';
+  l.forEach(n=>{const d=document.createElement('div');d.className='song';d.innerHTML='<span></span><button>A</button><button>B</button><button>✕</button>';
+   d.firstChild.textContent=n;const b=d.querySelectorAll('button');
+   b[0].onclick=()=>decks.A.load('/songs/'+encodeURIComponent(n),n);b[1].onclick=()=>decks.B.load('/songs/'+encodeURIComponent(n),n);
+   b[2].onclick=async()=>{await fetch('/api/songs/'+encodeURIComponent(n),{method:'DELETE'});loadList()};list.appendChild(d)})}
+up.onchange=async()=>{const f=new FormData();[...up.files].forEach(x=>f.append('files',x));await fetch('/api/upload',{method:'POST',body:f});up.value='';loadList()};
+loadList();
+</script></body></html>
